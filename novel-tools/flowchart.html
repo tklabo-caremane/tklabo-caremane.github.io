@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>フローチャート作成｜山手線から降りられない</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body { font-family: sans-serif; background: #FDF6E3; color: #333; }
+  header { background: #0B7A68; color: #fff; padding: 10px 12px; }
+  header h1 { font-size: 16px; font-weight: bold; }
+  header p { font-size: 11px; opacity: .85; margin-top: 2px; }
+  .tabs { display: flex; gap: 6px; padding: 8px 10px 0; flex-wrap: wrap; }
+  .tabs button { border: 2px solid #0B7A68; background: #fff; color: #0B7A68; border-radius: 999px; padding: 6px 14px; font-size: 14px; cursor: pointer; }
+  .tabs button.on { background: #0B7A68; color: #fff; }
+  .toolbar { display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap; }
+  .toolbar button { border: 1px solid #bbb; background: #fff; border-radius: 8px; padding: 7px 10px; font-size: 13px; cursor: pointer; }
+  .toolbar button.mode-on { background: #E8873A; border-color: #E8873A; color: #fff; font-weight: bold; }
+  .toolbar button:active { transform: scale(.96); }
+  #stage { margin: 0 10px; background: #FFFDF5; border: 2px solid #ddd; border-radius: 12px; overflow: hidden; touch-action: none; }
+  svg { display: block; width: 100%; }
+  .node { cursor: grab; }
+  .node text { pointer-events: none; user-select: none; }
+  .edge { cursor: pointer; }
+  #panel { margin: 10px; background: #fff; border: 2px solid #0B7A68; border-radius: 12px; padding: 10px; display: none; }
+  #panel.show { display: block; }
+  #panel label { font-size: 12px; color: #0B7A68; font-weight: bold; display: block; margin-bottom: 4px; }
+  #panel textarea { width: 100%; font-size: 15px; padding: 8px; border: 1px solid #ccc; border-radius: 8px; min-height: 56px; }
+  #panel input[type=text] { width: 100%; font-size: 15px; padding: 8px; border: 1px solid #ccc; border-radius: 8px; }
+  .prow { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+  .prow button { border: 1px solid #bbb; background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  .prow button.danger { background: #B04A3A; border-color: #B04A3A; color: #fff; }
+  .prow button.typed { border-color: #0B7A68; }
+  .prow button.typed.on { background: #0B7A68; color: #fff; }
+  #hint { margin: 0 10px 14px; font-size: 12px; color: #777; line-height: 1.7; }
+</style>
+</head>
+<body>
+<header>
+  <h1>『山手線から降りられない』フローチャート作成</h1>
+  <p>保存はこの端末のブラウザの中だけです（自動保存）。</p>
+</header>
+
+<div class="tabs" id="tabs"></div>
+
+<div class="toolbar">
+  <button data-add="scene">＋ 場面</button>
+  <button data-add="choice">＋ 選択肢</button>
+  <button data-add="happy">＋ ハッピー</button>
+  <button data-add="bad">＋ バッド</button>
+  <button data-add="memo">＋ メモ</button>
+  <button id="btn-connect">つなぐ：OFF</button>
+  <button id="btn-layout">自動整列</button>
+  <button id="btn-png">画像で保存</button>
+  <button id="btn-export">データ書き出し</button>
+  <button id="btn-import">読み込み</button>
+  <input type="file" id="file-import" accept=".json" style="display:none">
+</div>
+
+<div id="stage"><svg id="svg" viewBox="0 0 1000 1500" preserveAspectRatio="xMidYMin meet"></svg></div>
+
+<div id="panel">
+  <div id="panel-node">
+    <label>箱の文字（改行できます）</label>
+    <textarea id="node-text"></textarea>
+    <div class="prow" id="type-row">
+      <span style="font-size:12px;color:#777">種類：</span>
+      <button data-type="scene" class="typed">場面</button>
+      <button data-type="choice" class="typed">選択肢</button>
+      <button data-type="happy" class="typed">ハッピー</button>
+      <button data-type="bad" class="typed">バッド</button>
+      <button data-type="memo" class="typed">メモ</button>
+    </div>
+    <div class="prow">
+      <button id="btn-del-node" class="danger">この箱を消す</button>
+      <button id="btn-close-panel">閉じる</button>
+    </div>
+  </div>
+  <div id="panel-edge" style="display:none">
+    <label>矢印のラベル（選択肢の答えなど）</label>
+    <input type="text" id="edge-label">
+    <div class="prow">
+      <button id="btn-del-edge" class="danger">この矢印を消す</button>
+      <button id="btn-close-panel2">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<p id="hint">
+  使い方：箱はドラッグで動かせます。タップすると文字を直せます。<br>
+  矢印を引く時は「つなぐ：ON」にして、始点の箱→終点の箱の順にタップ。矢印をタップするとラベル編集と削除ができます。<br>
+  「自動整列」で、つながり順に上から並べ直せます。「画像で保存」で図をPNGにできます。
+</p>
+
+<script>
+"use strict";
+const PARTS = [
+  { id: "kanojo", name: "彼女編" },
+  { id: "loop", name: "ループ編" },
+  { id: "noroi", name: "呪い編" },
+  { id: "shinso", name: "真相編" },
+  { id: "shukatsu", name: "就活編（ジョーク）" }
+];
+const TYPES = {
+  scene:  { stroke: "#0B7A68", fill: "#FFFFFF", shape: "rect" },
+  choice: { stroke: "#E8873A", fill: "#FFFFFF", shape: "diamond" },
+  happy:  { stroke: "#0B7A68", fill: "#E4F3EE", shape: "rect" },
+  bad:    { stroke: "#B04A3A", fill: "#FAEEEB", shape: "rect" },
+  memo:   { stroke: "#999999", fill: "#F4F4F4", shape: "rect", dash: "6 5" }
+};
+const LS_KEY = "yamanote-flowchart-v1";
+let uid = 1;
+function nid() { return "n" + (uid++) + "_" + Date.now().toString(36); }
+
+function sampleKanojo() {
+  const mk = (type, text, x, y) => ({ id: nid(), type, text, x, y });
+  const nodes = [
+    mk("scene", "スタート\nデートの日。風呂に入って整えてから会いたい", 500, 90),
+    mk("scene", "田端に着くはずが…\n降りられない", 500, 280),
+    mk("scene", "ループが続く\n約束の時間が迫ってくる", 500, 470),
+    mk("scene", "彼女から\n難題のLINEが届く", 500, 660),
+    mk("choice", "どう返す？", 500, 880),
+    mk("scene", "彼女が事情を\n汲んでくれる", 290, 1110),
+    mk("scene", "疑われる\n気持ちが離れていく", 710, 1110),
+    mk("happy", "ハッピーエンド\n見直される／付き合う", 290, 1300),
+    mk("bad", "バッドエンド\n振られる／結ばれない", 710, 1300)
+  ];
+  const E = (a, b, label) => ({ id: nid(), from: nodes[a].id, to: nodes[b].id, label: label || "" });
+  const edges = [E(0,1), E(1,2), E(2,3), E(3,4), E(4,5,"正直に送る"), E(4,6,"ごまかす"), E(5,7), E(6,8)];
+  return { nodes, edges };
+}
+
+let store = {};
+try { store = JSON.parse(localStorage.getItem(LS_KEY) || "{}"); } catch (e) { store = {}; }
+for (const p of PARTS) if (!store[p.id]) store[p.id] = { nodes: [], edges: [] };
+if (!store.kanojo.nodes.length && !localStorage.getItem(LS_KEY)) store.kanojo = sampleKanojo();
+let cur = "kanojo";
+let selNode = null, selEdge = null, connectMode = false, connectFrom = null;
+
+const svg = document.getElementById("svg");
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function save() { localStorage.setItem(LS_KEY, JSON.stringify(store)); }
+function data() { return store[cur]; }
+function nodeById(id) { return data().nodes.find(n => n.id === id); }
+
+function wrapLines(text, max) {
+  const out = [];
+  for (const raw of String(text || "").split("\n")) {
+    if (raw.length === 0) { out.push(""); continue; }
+    for (let i = 0; i < raw.length; i += max) out.push(raw.slice(i, i + max));
+  }
+  return out.length ? out : [""];
+}
+function nodeSize(n) {
+  if (n.type === "choice") {
+    const lines = wrapLines(n.text, 9);
+    return { w: 280, h: Math.max(150, lines.length * 30 + 70), lines };
+  }
+  const lines = wrapLines(n.text, 12);
+  return { w: 250, h: lines.length * 27 + 30, lines };
+}
+function anchors(n) {
+  const s = nodeSize(n);
+  return { top: { x: n.x, y: n.y - s.h / 2 }, bottom: { x: n.x, y: n.y + s.h / 2 }, h: s.h, w: s.w };
+}
+
+function render() {
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const defs = el("defs", {});
+  const marker = el("marker", { id: "arr", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+  marker.appendChild(el("path", { d: "M0,0 L10,5 L0,10 z", fill: "#888" }));
+  defs.appendChild(marker);
+  svg.appendChild(defs);
+
+  const D = data();
+  for (const e of D.edges) {
+    const a = nodeById(e.from), b = nodeById(e.to);
+    if (!a || !b) continue;
+    const pa = anchors(a).bottom, pb = anchors(b).top;
+    const g = el("g", { "class": "edge" });
+    const hit = el("line", { x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, stroke: "transparent", "stroke-width": 22 });
+    const ln = el("line", { x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, stroke: selEdge === e.id ? "#E8873A" : "#888", "stroke-width": selEdge === e.id ? 4 : 2.5, "marker-end": "url(#arr)" });
+    g.appendChild(hit); g.appendChild(ln);
+    if (e.label) {
+      const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
+      const t = el("text", { x: mx, y: my - 6, "text-anchor": "middle", "font-size": 21, fill: "#333", style: "paint-order:stroke;stroke:#FFFDF5;stroke-width:5" });
+      t.textContent = e.label;
+      g.appendChild(t);
+    }
+    g.addEventListener("pointerdown", ev => { ev.stopPropagation(); selectEdge(e.id); });
+    svg.appendChild(g);
+  }
+  for (const n of D.nodes) {
+    const s = nodeSize(n), cfg = TYPES[n.type];
+    const g = el("g", { "class": "node" });
+    const sel = selNode === n.id;
+    const strokeW = sel ? 5.5 : 3;
+    if (cfg.shape === "diamond") {
+      const pts = [n.x + "," + (n.y - s.h/2), (n.x + s.w/2) + "," + n.y, n.x + "," + (n.y + s.h/2), (n.x - s.w/2) + "," + n.y].join(" ");
+      const poly = el("polygon", { points: pts, fill: cfg.fill, stroke: connectFrom === n.id ? "#E8873A" : cfg.stroke, "stroke-width": connectFrom === n.id ? 6 : strokeW });
+      g.appendChild(poly);
+    } else {
+      const r = el("rect", { x: n.x - s.w/2, y: n.y - s.h/2, width: s.w, height: s.h, rx: 14, fill: cfg.fill, stroke: connectFrom === n.id ? "#E8873A" : cfg.stroke, "stroke-width": connectFrom === n.id ? 6 : strokeW });
+      if (cfg.dash) r.setAttribute("stroke-dasharray", cfg.dash);
+      g.appendChild(r);
+    }
+    const t = el("text", { x: n.x, "text-anchor": "middle", "font-size": 22, fill: "#333" });
+    const startY = n.y - (s.lines.length - 1) * 13.5 + 8;
+    s.lines.forEach((line, i) => {
+      const ts = el("tspan", { x: n.x, y: startY + i * 27 });
+      ts.textContent = line;
+      t.appendChild(ts);
+    });
+    g.appendChild(t);
+    attachDrag(g, n);
+    svg.appendChild(g);
+  }
+}
+
+function svgPoint(ev) {
+  const pt = svg.createSVGPoint();
+  pt.x = ev.clientX; pt.y = ev.clientY;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+}
+function attachDrag(g, n) {
+  let drag = null;
+  g.addEventListener("pointerdown", ev => {
+    ev.stopPropagation();
+    if (connectMode) { onConnectTap(n); return; }
+    const p = svgPoint(ev);
+    drag = { dx: p.x - n.x, dy: p.y - n.y, moved: false };
+    g.setPointerCapture(ev.pointerId);
+    const move = e2 => {
+      const p2 = svgPoint(e2);
+      const nx = p2.x - drag.dx, ny = p2.y - drag.dy;
+      if (Math.abs(nx - n.x) + Math.abs(ny - n.y) > 4) drag.moved = true;
+      n.x = Math.max(60, Math.min(940, nx));
+      n.y = Math.max(50, Math.min(1450, ny));
+      render();
+    };
+    const up = () => {
+      g.removeEventListener("pointermove", move);
+      g.removeEventListener("pointerup", up);
+      if (drag.moved) save(); else selectNode(n.id);
+      drag = null;
+    };
+    g.addEventListener("pointermove", move);
+    g.addEventListener("pointerup", up);
+  });
+}
+function onConnectTap(n) {
+  if (!connectFrom) { connectFrom = n.id; render(); return; }
+  if (connectFrom === n.id) { connectFrom = null; render(); return; }
+  let label = "";
+  if (nodeById(connectFrom).type === "choice") label = prompt("矢印のラベル（空でもOK）", "") || "";
+  data().edges.push({ id: nid(), from: connectFrom, to: n.id, label });
+  connectFrom = null;
+  save(); render();
+}
+
+const panel = document.getElementById("panel");
+function selectNode(id) {
+  selNode = id; selEdge = null;
+  const n = nodeById(id);
+  document.getElementById("panel-node").style.display = "block";
+  document.getElementById("panel-edge").style.display = "none";
+  document.getElementById("node-text").value = n.text;
+  document.querySelectorAll("#type-row .typed").forEach(b => b.classList.toggle("on", b.dataset.type === n.type));
+  panel.classList.add("show");
+  render();
+}
+function selectEdge(id) {
+  selEdge = id; selNode = null;
+  const e = data().edges.find(x => x.id === id);
+  document.getElementById("panel-node").style.display = "none";
+  document.getElementById("panel-edge").style.display = "block";
+  document.getElementById("edge-label").value = e.label || "";
+  panel.classList.add("show");
+  render();
+}
+function closePanel() { selNode = null; selEdge = null; panel.classList.remove("show"); render(); }
+svg.addEventListener("pointerdown", () => { if (!connectMode) closePanel(); });
+
+document.getElementById("node-text").addEventListener("input", ev => {
+  const n = nodeById(selNode); if (!n) return;
+  n.text = ev.target.value; save(); render();
+});
+document.getElementById("edge-label").addEventListener("input", ev => {
+  const e = data().edges.find(x => x.id === selEdge); if (!e) return;
+  e.label = ev.target.value; save(); render();
+});
+document.querySelectorAll("#type-row .typed").forEach(b => b.addEventListener("click", () => {
+  const n = nodeById(selNode); if (!n) return;
+  n.type = b.dataset.type; save(); selectNode(selNode);
+}));
+document.getElementById("btn-del-node").addEventListener("click", () => {
+  if (!selNode) return;
+  data().nodes = data().nodes.filter(n => n.id !== selNode);
+  data().edges = data().edges.filter(e => e.from !== selNode && e.to !== selNode);
+  save(); closePanel();
+});
+document.getElementById("btn-del-edge").addEventListener("click", () => {
+  data().edges = data().edges.filter(e => e.id !== selEdge);
+  save(); closePanel();
+});
+document.getElementById("btn-close-panel").addEventListener("click", closePanel);
+document.getElementById("btn-close-panel2").addEventListener("click", closePanel);
+
+const tabs = document.getElementById("tabs");
+for (const p of PARTS) {
+  const b = document.createElement("button");
+  b.textContent = p.name;
+  b.dataset.part = p.id;
+  if (p.id === cur) b.classList.add("on");
+  b.addEventListener("click", () => {
+    cur = p.id; connectFrom = null; closePanel();
+    document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.part === cur));
+    render();
+  });
+  tabs.appendChild(b);
+}
+document.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => {
+  const type = b.dataset.add;
+  const labels = { scene: "新しい場面", choice: "どうする？", happy: "ハッピーエンド", bad: "バッドエンド", memo: "メモ" };
+  const n = { id: nid(), type, text: labels[type], x: 500, y: 140 + (data().nodes.length % 6) * 60 };
+  data().nodes.push(n);
+  save(); selectNode(n.id);
+}));
+const btnConnect = document.getElementById("btn-connect");
+btnConnect.addEventListener("click", () => {
+  connectMode = !connectMode; connectFrom = null;
+  btnConnect.textContent = "つなぐ：" + (connectMode ? "ON" : "OFF");
+  btnConnect.classList.toggle("mode-on", connectMode);
+  render();
+});
+document.getElementById("btn-layout").addEventListener("click", () => {
+  const D = data();
+  if (!D.nodes.length) return;
+  const indeg = {}, adj = {};
+  D.nodes.forEach(n => { indeg[n.id] = 0; adj[n.id] = []; });
+  D.edges.forEach(e => { if (adj[e.from]) { adj[e.from].push(e.to); indeg[e.to] = (indeg[e.to] || 0) + 1; } });
+  let frontier = D.nodes.filter(n => indeg[n.id] === 0).map(n => n.id);
+  if (!frontier.length) frontier = [D.nodes[0].id];
+  const level = {}; const seen = new Set();
+  let lv = 0;
+  while (frontier.length) {
+    frontier.forEach(id => { level[id] = lv; seen.add(id); });
+    const next = [];
+    frontier.forEach(id => adj[id].forEach(t => { if (!seen.has(t) && !next.includes(t)) next.push(t); }));
+    frontier = next; lv++;
+  }
+  let maxLv = lv;
+  D.nodes.forEach(n => { if (level[n.id] === undefined) level[n.id] = maxLv++; });
+  const byLevel = {};
+  D.nodes.forEach(n => { (byLevel[level[n.id]] = byLevel[level[n.id]] || []).push(n); });
+  for (const L in byLevel) {
+    const row = byLevel[L];
+    const totalW = row.length * 300;
+    row.forEach((n, i) => { n.x = 500 - totalW / 2 + 150 + i * 300; n.y = 100 + Number(L) * 195; });
+  }
+  save(); render();
+});
+document.getElementById("btn-png").addEventListener("click", () => {
+  closePanel();
+  const clone = svg.cloneNode(true);
+  clone.setAttribute("width", 1000); clone.setAttribute("height", 1500);
+  clone.setAttribute("xmlns", NS);
+  const bg = document.createElementNS(NS, "rect");
+  bg.setAttribute("x", 0); bg.setAttribute("y", 0); bg.setAttribute("width", 1000); bg.setAttribute("height", 1500); bg.setAttribute("fill", "#FFFDF5");
+  clone.insertBefore(bg, clone.children[1] || null);
+  const str = new XMLSerializer().serializeToString(clone);
+  const url = URL.createObjectURL(new Blob([str], { type: "image/svg+xml;charset=utf-8" }));
+  const img2 = new Image();
+  img2.onload = () => {
+    const c = document.createElement("canvas");
+    c.width = 1500; c.height = 2250;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#FFFDF5"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img2, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    c.toBlob(b => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = "flowchart-" + cur + ".png";
+      a.click();
+    });
+  };
+  img2.src = url;
+});
+document.getElementById("btn-export").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(store, null, 2)], { type: "application/json" }));
+  a.download = "yamanote-flowchart.json";
+  a.click();
+});
+const fileImport = document.getElementById("file-import");
+document.getElementById("btn-import").addEventListener("click", () => fileImport.click());
+fileImport.addEventListener("change", () => {
+  const file = fileImport.files[0]; if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const obj = JSON.parse(r.result);
+      for (const p of PARTS) if (obj[p.id]) store[p.id] = obj[p.id];
+      save(); closePanel(); render();
+      alert("読み込みました");
+    } catch (e) { alert("読み込めませんでした"); }
+  };
+  r.readAsText(file);
+});
+
+render();
+</script>
+</body>
+</html>
