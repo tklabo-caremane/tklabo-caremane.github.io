@@ -183,6 +183,7 @@ function render() {
     if (!a || !b) continue;
     const pa = anchors(a).bottom, pb = anchors(b).top;
     const g = el("g", { "class": "edge" });
+    g.setAttribute("data-from", e.from); g.setAttribute("data-to", e.to);
     const hit = el("line", { x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, stroke: "transparent", "stroke-width": 22 });
     const ln = el("line", { x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, stroke: selEdge === e.id ? "#E8873A" : "#888", "stroke-width": selEdge === e.id ? 4 : 2.5, "marker-end": "url(#arr)" });
     g.appendChild(hit); g.appendChild(ln);
@@ -227,30 +228,42 @@ function svgPoint(ev) {
   pt.x = ev.clientX; pt.y = ev.clientY;
   return pt.matrixTransform(svg.getScreenCTM().inverse());
 }
+function updateEdgesFor(n) {
+  document.querySelectorAll("g.edge").forEach(g => {
+    const a = nodeById(g.getAttribute("data-from")), b = nodeById(g.getAttribute("data-to"));
+    if (!a || !b || (a.id !== n.id && b.id !== n.id)) return;
+    const pa = anchors(a).bottom, pb = anchors(b).top;
+    g.querySelectorAll("line").forEach(ln => { ln.setAttribute("x1", pa.x); ln.setAttribute("y1", pa.y); ln.setAttribute("x2", pb.x); ln.setAttribute("y2", pb.y); });
+    const t = g.querySelector("text");
+    if (t) { t.setAttribute("x", (pa.x + pb.x) / 2); t.setAttribute("y", (pa.y + pb.y) / 2 - 6); }
+  });
+}
 function attachDrag(g, n) {
-  let drag = null;
   g.addEventListener("pointerdown", ev => {
     ev.stopPropagation();
     if (connectMode) { onConnectTap(n); return; }
     const p = svgPoint(ev);
-    drag = { dx: p.x - n.x, dy: p.y - n.y, moved: false };
-    g.setPointerCapture(ev.pointerId);
+    const start = { x: n.x, y: n.y, px: p.x, py: p.y, moved: false };
+    try { g.setPointerCapture(ev.pointerId); } catch (e) {}
     const move = e2 => {
       const p2 = svgPoint(e2);
-      const nx = p2.x - drag.dx, ny = p2.y - drag.dy;
-      if (Math.abs(nx - n.x) + Math.abs(ny - n.y) > 4) drag.moved = true;
-      n.x = Math.max(60, Math.min(940, nx));
-      n.y = Math.max(50, Math.min(1450, ny));
-      render();
+      const dx = p2.x - start.px, dy = p2.y - start.py;
+      if (Math.abs(dx) + Math.abs(dy) > 12) start.moved = true;
+      if (!start.moved) return;
+      n.x = Math.max(60, Math.min(940, start.x + dx));
+      n.y = Math.max(50, Math.min(1450, start.y + dy));
+      g.setAttribute("transform", "translate(" + (n.x - start.x) + "," + (n.y - start.y) + ")");
+      updateEdgesFor(n);
     };
     const up = () => {
       g.removeEventListener("pointermove", move);
       g.removeEventListener("pointerup", up);
-      if (drag.moved) save(); else selectNode(n.id);
-      drag = null;
+      g.removeEventListener("pointercancel", up);
+      if (start.moved) { save(); render(); } else { selectNode(n.id); }
     };
     g.addEventListener("pointermove", move);
     g.addEventListener("pointerup", up);
+    g.addEventListener("pointercancel", up);
   });
 }
 function onConnectTap(n) {
@@ -272,6 +285,7 @@ function selectNode(id) {
   document.getElementById("node-text").value = n.text;
   document.querySelectorAll("#type-row .typed").forEach(b => b.classList.toggle("on", b.dataset.type === n.type));
   panel.classList.add("show");
+  setTimeout(() => panel.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
   render();
 }
 function selectEdge(id) {
@@ -281,6 +295,7 @@ function selectEdge(id) {
   document.getElementById("panel-edge").style.display = "block";
   document.getElementById("edge-label").value = e.label || "";
   panel.classList.add("show");
+  setTimeout(() => panel.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
   render();
 }
 function closePanel() { selNode = null; selEdge = null; panel.classList.remove("show"); render(); }
